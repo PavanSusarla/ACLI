@@ -1,0 +1,84 @@
+name: acli
+
+services:
+  postgres:
+    image: ankane/pgvector:latest
+    container_name: acli-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-acli}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acli_password}
+      POSTGRES_DB: ${POSTGRES_DB:-acli}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-acli} -d ${POSTGRES_DB:-acli}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: acli-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  temporal:
+    image: temporalio/server:1.23.0
+    container_name: acli-temporal
+    ports:
+      - "7233:7233"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Local development app services. Optional; the API and workers can also run
+  # directly on the host against the infrastructure above.
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    container_name: acli-api
+    env_file: .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    working_dir: /app/apps/api
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    container_name: acli-worker
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    command: python main.py
+    working_dir: /app/apps/workers
+
+volumes:
+  postgres_data:
+  redis_data:

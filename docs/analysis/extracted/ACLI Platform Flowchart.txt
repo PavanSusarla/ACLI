@@ -1,0 +1,316 @@
+--- PAGE 1 ---
+Communication-to-Action Flow
+Agentic Communication & Lead Intelligence Platform: from one incoming message to resolved, tracked work
+One message can create several work items  
+A client asks for a chatbot, reports dashboard errors and  
+requests a project update: 3 linked items, each with its own  
+owner, SLA and status.
+System step AI step Decision Human step Exception or side path
+1. Intake
+No LLM call inside the webhook. The  
+sender is acknowledged only after the  
+data is safely stored.
+2. Reliable processing
+The outbox prevents lost events.  
+Delivery is at least once, so every  
+consumer is idempotent.
+3. AI intelligence
+LangGraph understands and  
+recommends. It never sends  
+messages or changes business  
+records.  
+Message content and retrieved  
+documents are treated as data, never  
+as instructions.
+4. Decide and route
+Business rules set priority, SLA and  
+permissions. AI similarity alone never  
+merges two items.
+5. Approve and  
+execute
+Proposals, discounts, scope changes  
+and critical complaint closures need  
+approval. Each approval covers one  
+action version.
+6. Close and improve
+Each work item closes independently.  
+No automatic training on customer  
+data.
+Incoming communication  
+Gmail, WhatsApp, web forms, Outlook, Slack, CRM, APIs
+Ingest and validate  
+Authenticate, verify tenant, check payload, preserve the original
+Already  
+processed?
+Normalize, link and persist  
+Common schema, customer, conversation. Message and outbox  
+event saved in one transaction
+Publish to queue  
+Outbox publisher sends the event to Amazon SQS
+Start processing workflow  
+Worker starts Temporal, which runs the pipeline (proposed)
+Preprocess content  
+Clean HTML and quoted text; read PDF, Office files, images,  
+audio
+Understand the message  
+Load tenant context; language, topic, sentiment, urgency
+Detect all intents  
+13 intent types, each with evidence and confidence
+Spam?
+Retrieve business context  
+Tenant-scoped CRM, history, projects, tickets, knowledge base  
+(order proposed)
+Run specialist analysis  
+Only the specialists matching detected intents run, in parallel
+Lead Support Complaint Technical Project Upgrade Billing / admin
+Validate and score confidence  
+Schema, evidence, missing fields; recommend work items and  
+actions
+Confidence  
+sufficient?
+Apply business rules  
+Tenant policy, permissions, lead score, duplicate check
+Matches an  
+open item?
+Create linked work items  
+One per business intent: lead, ticket, complaint, bug, upgrade and  
+more
+Prioritize, set SLA and assign  
+Critical, High, Medium or Low; team and owner by routing rules
+Approval  
+required?
+Execute the workflow  
+Temporal: records, notifications, replies via integrations; safe  
+retries
+Monitor SLA and follow up  
+Employee action, durable timers, status updates
+Resolved and  
+confirmed?
+Close the work item  
+Record resolution and feedback; reopen if still unresolved
+Analytics and improvement  
+Dashboard, audit trail, evaluation from human corrections
+Reject or quarantine  
+Record the error
+Ignore duplicate  
+Key: tenant, channel, message ID
+Dead-letter queue  
+After repeated retries; alert operators
+Quarantine file  
+Type, size or malware check failed
+Mark as spam  
+Quarantine; no work item
+Human review  
+Correct intents and extracted details
+Link to existing item  
+Verify, then append the follow-up
+Human approval  
+Review evidence; deadline and reminders
+Approved?
+Stop or revise  
+Rejected or expired
+Remind and escalate  
+Notify the manager on SLA breach
+invalid
+yes
+no
+failed
+unsafe
+yes
+no
+no
+yes
+corrected
+yes
+no
+yes
+no
+yes
+no
+at risk
+no
+yes
+Applies to every step  
+Tenant isolation (RBAC and row-level security) · Idempotency · Audit trail with correlation IDs · Observability (OpenTelemetry, CloudWatch, Langfuse)
+--- PAGE 2 ---
+Customer
+Any employee
+Sales / account  
+manager
+Support / customer  
+success
+Delivery teams
+Manager / approver
+Tenant admin
+Channels  
+Gmail, Outlook, WhatsApp,  
+Slack, web forms
+Business systems  
+CRM, ticketing, notifications
+Use Case Diagram
+Who uses the platform and what each of them can do
+Agentic Communication & Lead Intelligence Platform
+Customer interaction
+Send a message or enquiry Receive replies and  
+updates Provide missing information
+Report issue still  
+unresolved Give feedback
+Automated by the platform
+Capture and normalize  
+messages
+Detect intents and key  
+details
+Create and route work  
+items
+Track SLA and escalate Execute permitted and  
+approved actions Record audit history
+Common employee workspace
+Search the unified inbox View message and AI  
+analysis Reply to the customer
+Assign a work item Add internal notes Correct AI results, with  
+reason
+Leads and upgrades
+Review lead and score Follow up with the prospect Update conversion status
+Handle upgrade  
+opportunity Request proposal approval Review follow-up history
+Support and complaints
+Work support tickets Handle complaints Check previous incidents
+Record resolution notes Escalate an issue Close or reopen an item
+Engineering, product and project work
+Investigate bug reports Give project status updates Assess feature and change  
+requests
+Approval and oversight
+Review approval evidence Approve or reject an action Receive SLA escalations
+Monitor dashboard metrics Track SLA breaches
+Configuration and administration
+Configure categories and  
+intents
+Manage teams and  
+assignment rules
+Set priority, SLA and  
+working hours
+Define approval  
+requirements
+Connect channel  
+integrations
+Set AI, notification and  
+retention rules
+All employee roles also use the common workspace. Finance and General Operations handle billing and general requests there.  
+What each person can see and do is limited by tenant isolation and role-based permissions.
+--- PAGE 3 ---
+User Flows by Role
+The main journey of each person, from first touch to outcome
+Customer
+External sender
+Sales
+Salesperson or account  
+manager
+Support
+Support and customer  
+success
+Delivery
+Engineering and project  
+teams
+Manager
+Approver and escalation  
+owner
+Admin
+Tenant administrator
+Sends a message  
+Email, WhatsApp or web  
+form
+Gets  
+acknowledgement  
+Sent as company policy  
+allows
+Receives reply  
+Answers questions and  
+adds missing details
+Issue  
+solved?
+Confirms outcome  
+Gives feedback
+Gets notified  
+New lead or upgrade  
+opportunity
+Reviews the lead  
+Score, requirements,  
+customer history
+Prepares proposal  
+Collects budget,  
+timeline and gaps
+Proposal  
+approved?
+Sends proposal  
+Follows up and updates  
+conversion status
+Receives item  
+Ticket or complaint with  
+priority and SLA
+Reviews context  
+Message, AI analysis,  
+past incidents
+Works the issue  
+Investigates, replies,  
+adds notes
+Resolved and  
+verified?
+Closes item  
+Critical complaints need  
+approval first
+Receives item  
+Bug, change request or  
+project query
+Reviews context  
+Project details and  
+earlier issues
+Does the work  
+Fix or status update;  
+scope changes need  
+approval
+Outcome  
+verified?
+Shares result  
+Records resolution on  
+the work item
+Gets request  
+Approval needed or  
+SLA escalation
+Reviews evidence  
+Message, confidence,  
+business impact
+Approve?
+Action executes  
+Decision saved in audit  
+history
+Monitors  
+Dashboard, SLA  
+breaches, pending  
+approvals
+Sets up tenant  
+Users, roles and  
+departments
+Connects channels  
+Email, WhatsApp, web  
+forms and others
+Defines routing  
+Teams, assignment,  
+priority and SLA
+Sets policies  
+Approvals, AI settings,  
+notifications, retention
+Reviews results  
+Checks how rules  
+perform
+yes
+yes
+yes
+yes
+yes
+no: item is reopened
+no: revise and resubmit
+no: keep working
+no: keep working
+no: stop, or revise and resubmit
+tune rules as needs change
+Low AI confidence:  a permitted employee checks the original message, corrects the result and records a reason.

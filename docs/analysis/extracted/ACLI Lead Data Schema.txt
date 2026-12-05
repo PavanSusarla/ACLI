@@ -1,0 +1,244 @@
+ACLI Lead Data Schema
+Dec 2, 2026 · @vasu
+A lead is a validated sales opportunity that the platform creates from one or more communications, and it is stored as a type-specific detail record of a work item. This schema defines the PostgreSQL tables, enumerations, AI output contract and rules for leads in ACLI v1.0. Names and types are proposals for the Low-Level Design, not final DDL.
+Design principles
+A communication is not a lead. The original message is never overwritten; the lead references it as evidence.
+Shared lifecycle. leads extends work_items (type LEAD) one-to-one, so priority, SLA, assignment, status history and audit come from the shared work-item model.
+Scoring is business rules, not an LLM number. The AI extracts facts; a rules engine computes the score from configurable weights.
+Unknown is not negative. Missing budget or timeline is stored as UNKNOWN, with a neutral score, and listed as a missing field.
+Tenant isolation everywhere. Every table carries organization_id, enforced by row-level security.
+Evidence on every extracted fact. Each value keeps a source reference, a confidence and who set it (AI or employee).
+Entity overview
+entity overview · leads and its 4 detail tables
+Each lead is the detail record of one LEAD work item and links to a customer once identity resolution succeeds. Requirements, evidence, score factors and activities are separate tables; messages attach through work_item_communications.
+Core table: leads
+The leads table holds only lead-specific facts. Priority, team, assignee, SLA, work-item status and audit stay on work_items, so they are not repeated here.
+Supporting tables
+Five new tables hold repeating lead data. Assignments, SLA records, approvals, notifications and audit logs reuse the shared tables from the architecture. All tables below carry organization_id and row-level security. Table names are proposals.
+lead_requirements
+One row per distinct need, because one message can ask for several things.
+lead_field_evidence
+One row per extracted value, so every fact can be traced and corrected.
+lead_score_factors
+One row per factor per scoring run; the score on leads is the sum of the latest run.
+lead_activities
+Follow-up history: contacts made, notes and planned next steps.
+work_item_communications
+Links a lead to every message that supports it, since a work item can reference multiple communications.
+Enumerations and lifecycle
+Store enumerations as PostgreSQL enum types or lookup tables, so a tenant can add values later without a code release. Values marked "tenant-configurable" follow the architecture's rule that categories, statuses and policies come from configuration.
+Stage transitions
+The lead stage describes the sales pipeline. The work item's own status (NEW to CLOSED, plus REOPENED, CANCELLED, DUPLICATE) still governs SLA and closure, and terminal stages move it to RESOLVED and then CLOSED.
+A customer reply on a closed lead is evaluated for reopening or for a new lead; it is never merged by AI similarity alone.
+Scoring
+The score is a rules-engine calculation out of 100, stored per factor in lead_score_factors and summed into leads.score. The weights below are the architecture's illustrative defaults; each tenant can change them.
+Rules for unknown values
+An unknown fact is stored as UNKNOWN and listed in missing_fields; it is never stored as zero or as "no budget".
+Each tenant sets a baseline score for UNKNOWN per factor. The example above uses 5 of 20 for budget and 5 of 15 for timeline.
+When a missing fact arrives later, the lead is re-scored as a new score_run; earlier runs are kept.
+The LLM may supply the extracted facts, never the score or the QUALIFIED decision.
+The qualification threshold is a tenant setting. No default is defined in the architecture (see open decisions).
+AI extraction contract
+The lead-intelligence node returns one validated object per detected NEW_SALES_LEAD intent. Pydantic validates it before anything is stored; a failed validation routes the message to human review. Every value carries evidence and confidence, and UNKNOWN is used instead of guessing.
+{
+  "intent": "NEW_SALES_LEAD",
+  "intent_confidence": 0.96,
+  "company_name": { "value": "ABC Technologies", "confidence": 0.9,
+    "evidence": "Regards, Priya, ABC Technologies" },
+  "requirements": [
+    { "description": "AI-powered chatbot added to the existing platform",
+      "category": "AI chatbot", "quantity": null,
+      "confidence": 0.94,
+      "evidence": "We would like to add an AI-powered chatbot to our existing platform" }
+  ],
+  "budget": { "status": "UNKNOWN", "min": null, "max": null, "currency": null },
+  "timeline": { "status": "UNKNOWN", "target_date": null },
+  "buying_intent": { "value": "HIGH", "confidence": 0.88,
+    "evidence": "Please share the estimated pricing and implementation timeline" },
+  "missing_fields": ["budget", "timeline", "user_volume"],
+  "recommended_actions": ["NOTIFY_ACCOUNT_MANAGER", "REQUEST_MISSING_INFORMATION"]
+}
+Evidence is required. A value without an evidence quote found in the communication is rejected.
+Retrieved documents are evidence, not instructions. Instructions inside a message or document must never change this contract or trigger actions.
+One confidence score is not enough. The platform combines model confidence, evidence validation, schema validity and business-rule checks; low confidence on a high-impact decision means human review.
+The example is illustrative. Field names are proposals, and the sample message is the architecture's own worked example.
+Validation, deduplication and idempotency
+A lead is created only after the checks below pass; a failed check sends the item to human review rather than dropping it.
+Validation rules
+A lead needs at least one lead_requirements row, a source communication and either a resolved customer or a channel identity that can reach the prospect.
+budget_min and budget_max are set only when budget_status is STATED or RANGE_STATED; budget_min must not exceed budget_max; a currency is required with any amount.
+score is between 0 and 100 and equals the sum of the latest score_run factors; each factor stays within its max_points.
+outcome_reason is required for LOST and DISQUALIFIED; converted_at is set only for CONVERTED.
+Updates use row_version for optimistic locking, so two employees cannot silently overwrite each other.
+Duplicate leads
+Before creating a lead, check the customer's open work items for the same company or product, a similar requirement and a recent time window. If the message is a follow-up, append it to the existing lead through work_item_communications and add a lead_activities row. If it is a separate opportunity, create a new lead and optionally link it to the earlier one. AI similarity alone never merges leads automatically.
+Idempotency
+Incoming messages are deduplicated on organization, channel and the provider's message ID before a lead is considered.
+Lead creation uses a unique key of organization, source communication and intent position (proposed), so a retried worker cannot create a second lead.
+CRM writes use an idempotency key and reconcile on external_crm_id, because a worker can crash after the CRM record is created but before success is reported.
+Security, indexes, retention and audit
+Tenant isolation
+Enable row-level security on every lead table using organization_id. As a proposed hardening step, use composite foreign keys that include organization_id, so a lead cannot point to another tenant's customer or communication even through a bug.
+Indexes
+Personal data and retention
+Contact details stay on customers and channel_identities; leads stores only the company name, to keep one place to correct or delete personal data.
+Encrypt data at rest, and give employees access to leads only through role-based permissions.
+Retention periods come from each tenant's data retention rules. Deleting customer information is an authorized human action.
+The original communication is never changed by AI output.
+Audit and events
+Write stage changes, score runs, employee overrides of AI values, assignment changes and CRM syncs to audit_logs, with the actor, time and reason. Publish lead events through the transactional outbox. Proposed names, following the architecture's style: lead.created, lead.scored, lead.stage_changed and lead.synced_to_crm.
+Example record and open decisions
+The example below stores the architecture's worked scenario: a prospect from ABC Technologies asks for an AI chatbot, pricing and a timeline in the email COMM-1001. The lead is WI-001 in that scenario; here it carries lead number LEAD-1001.
+{
+  "work_item_id": "WI-001",
+  "lead_number": "LEAD-1001",
+  "company_name": "ABC Technologies",
+  "source_channel": "EMAIL",
+  "source_communication_id": "COMM-1001",
+  "requirement_summary": "Add an AI-powered chatbot to the existing platform",
+  "budget_status": "UNKNOWN",
+  "timeline_status": "UNKNOWN",
+  "buying_intent": "HIGH",
+  "company_fit": "GOOD",
+  "score": 65,
+  "qualification": "UNSCORED",
+  "stage": "NEW",
+  "missing_fields": ["budget", "timeline", "user_volume"],
+  "row_version": 1
+}
+The qualification stays UNSCORED here because the architecture gives a score of 65 but no qualification threshold; once the tenant sets one, the record becomes UNQUALIFIED or QUALIFIED.
+Open decisions
+☐ Qualification threshold: what score makes a lead QUALIFIED, and is it per tenant or per product?
+☐ Baseline points for UNKNOWN: confirm that 5 of 20 (budget) and 5 of 15 (timeline) are defaults, not fixed values.
+☐ Companies: add a companies table, or keep company as text on the lead and customer?
+☐ Stage names: confirm NEW, CONTACTED, QUALIFIED, PROPOSAL, CONVERTED, LOST, DISQUALIFIED, or supply the tenant's own.
+☐ Similarity search over requirements: store embeddings in pgvector, filtered by organization, for duplicate checks?
+☐ CRM mapping: which CRM, and which lead fields sync both ways?
+[TABLE]
+Column | Type | Required | Description
+work_item_id | uuid, PK, FK to work_items | Yes | One-to-one with the work item of type LEAD
+organization_id | uuid, FK | Yes | Tenant owner; basis of row-level security
+lead_number | text | Yes | Readable ID such as LEAD-1001; unique per organization
+customer_id | uuid, FK to customers | No | Set once identity resolution succeeds
+company_name | text | No | Company as stated in the message
+source_channel | enum | Yes | EMAIL, WHATSAPP, WEB_FORM, SLACK, CRM, API, MANUAL
+source_communication_id | uuid, FK to communications | Yes | First message that produced the lead
+source_detail | jsonb | No | Form name, campaign or referrer, when known
+requirement_summary | text | Yes | Short statement of what the prospect wants
+service_interest | text | No | Product or service category, from the tenant's taxonomy
+budget_status | enum | Yes | UNKNOWN, STATED, RANGE_STATED, NOT_SHARED
+budget_min, budget_max | numeric(14,2) | No | Only when budget_status is STATED or RANGE_STATED
+budget_currency | char(3) | No | ISO 4217 code
+timeline_status | enum | Yes | UNKNOWN, DATE_STATED, TIMEFRAME_STATED
+target_date | date | No | Stated or inferred go-live date
+buying_intent | enum | Yes | UNKNOWN, LOW, MEDIUM, HIGH
+company_fit | enum | Yes | UNKNOWN, POOR, FAIR, GOOD
+score | smallint, 0 to 100 | No | Rules-engine result; null until scored
+score_version | text | No | Rule-set version that produced the score
+qualification | enum | Yes | UNSCORED, UNQUALIFIED, QUALIFIED
+stage | enum | Yes | Lead pipeline stage; see the lifecycle section
+missing_fields | text[] | Yes | Facts still needed, such as budget or timeline; may be empty
+ai_confidence | numeric(4,3) | No | Calibrated confidence of the extraction, 0 to 1
+processing_run_id | uuid, FK to processing_runs | No | AI run that created or last updated the extraction
+outcome_reason | text | No | Required when stage is LOST or DISQUALIFIED
+converted_at | timestamptz | No | Set when stage becomes CONVERTED
+next_action_at | timestamptz | No | Next planned follow-up
+external_crm_id | text | No | Record ID in the tenant's CRM, for reconciliation
+crm_synced_at | timestamptz | No | Last successful CRM sync
+row_version | integer | Yes | Optimistic-lock counter, incremented on each update
+created_at, updated_at | timestamptz | Yes | Set by the database
+[/TABLE]
+[TABLE]
+Column | Type | Required | Description
+id | uuid, PK | Yes | 
+lead_id | uuid, FK to leads | Yes | 
+description | text | Yes | Requirement in plain words
+category | text | No | Taxonomy value, such as AI chatbot
+quantity | integer | No | Users, seats or volume, when stated (for example 20,000 users)
+priority | enum | No | MUST, SHOULD, NICE_TO_HAVE, UNKNOWN
+source_communication_id | uuid, FK | Yes | Where it was stated
+[/TABLE]
+[TABLE]
+Column | Type | Required | Description
+id | uuid, PK | Yes | 
+lead_id | uuid, FK to leads | Yes | 
+field_name | text | Yes | Column or requirement the value fills
+value | jsonb | Yes | Extracted value as stored
+evidence_quote | text | Yes | Exact text from the communication
+source_communication_id | uuid, FK | Yes | 
+confidence | numeric(4,3) | No | 0 to 1, null when set by an employee
+set_by | enum | Yes | AI or EMPLOYEE
+processing_run_id | uuid, FK | No | Set when set_by is AI
+override_reason | text | No | Required when an employee replaces an AI value
+created_at | timestamptz | Yes | 
+[/TABLE]
+[TABLE]
+Column | Type | Required | Description
+id | uuid, PK | Yes | 
+lead_id | uuid, FK to leads | Yes | 
+score_run | integer | Yes | Increments with each re-score
+factor | enum | Yes | REQUIREMENT_CLARITY, BUDGET, BUYING_INTENT, TIMELINE, COMPANY_FIT, ENGAGEMENT
+points | smallint | Yes | Awarded points
+max_points | smallint | Yes | Maximum for the factor in this rule set
+basis | text | Yes | Plain-language reason, such as "budget not disclosed"
+rule_version | text | Yes | 
+created_at | timestamptz | Yes | 
+[/TABLE]
+[TABLE]
+Column | Type | Required | Description
+id | uuid, PK | Yes | 
+lead_id | uuid, FK to leads | Yes | 
+activity_type | enum | Yes | EMAIL_SENT, REPLY_RECEIVED, CALL, MEETING, NOTE, PROPOSAL_SENT, STAGE_CHANGE
+actor_user_id | uuid, FK to users | No | Null for system actions
+communication_id | uuid, FK | No | Linked message, if any
+notes | text | No | Internal note, never sent to the customer
+due_at | timestamptz | No | For planned follow-ups
+completed_at | timestamptz | No | Null while a planned follow-up is open
+created_at | timestamptz | Yes | 
+[/TABLE]
+[TABLE]
+Column | Type | Required | Description
+work_item_id | uuid, FK to work_items | Yes | Part of the primary key
+communication_id | uuid, FK to communications | Yes | Part of the primary key
+relation | enum | Yes | ORIGIN, FOLLOW_UP, EVIDENCE
+[/TABLE]
+[TABLE]
+Enumeration | Values | Notes
+source_channel | EMAIL, WHATSAPP, WEB_FORM, SLACK, CRM, API, MANUAL | Matches the connected channels
+stage | NEW, CONTACTED, QUALIFIED, PROPOSAL, CONVERTED, LOST, DISQUALIFIED | Proposed; tenant-configurable
+qualification | UNSCORED, UNQUALIFIED, QUALIFIED | QUALIFIED when the score meets the tenant threshold
+budget_status | UNKNOWN, STATED, RANGE_STATED, NOT_SHARED | NOT_SHARED means the prospect declined to say
+timeline_status | UNKNOWN, DATE_STATED, TIMEFRAME_STATED | 
+buying_intent | UNKNOWN, LOW, MEDIUM, HIGH | Extracted by AI, validated against evidence
+company_fit | UNKNOWN, POOR, FAIR, GOOD | Computed from tenant fit rules
+set_by | AI, EMPLOYEE | On every evidence row
+[/TABLE]
+[TABLE]
+From | To | Who or what triggers it | Rule
+NEW | CONTACTED | Employee | First reply or call; stops the first-response SLA
+CONTACTED | QUALIFIED | Rules engine or employee | Score meets the threshold, or an employee confirms with a reason
+QUALIFIED | PROPOSAL | Employee | Sending a commercial proposal requires human approval
+PROPOSAL | CONVERTED | Employee | Sets converted_at and the CRM record link
+Any open stage | LOST | Employee | outcome_reason is required
+Any open stage | DISQUALIFIED | Employee or rules engine | outcome_reason is required
+CONVERTED, LOST, DISQUALIFIED | Previous stage | Employee | Work item becomes REOPENED; the change is audited
+[/TABLE]
+[TABLE]
+Factor | Maximum points | Example: AI chatbot enquiry | Basis
+Requirement clarity | 20 | 18 | Clear AI chatbot requirement
+Budget information | 20 | 5 | Budget not disclosed
+Buying intent | 20 | 18 | Asks for pricing and timeline
+Timeline | 15 | 5 | Timeline unknown
+Company fit | 15 | 13 | Good fit for the tenant's target customers
+Engagement | 10 | 6 | Initial contact only
+Total | 100 | 65 | 
+[/TABLE]
+[TABLE]
+Index | Purpose
+Unique (organization_id, lead_number) | Readable ID lookup
+(organization_id, stage, qualification) | Pipeline and qualified-lead dashboard counts
+(organization_id, customer_id) | Duplicate check and customer history
+Partial (organization_id, next_action_at) where stage is open | Follow-up reminders
+Unique partial (organization_id, external_crm_id) where not null | CRM reconciliation
+Unique (organization_id, source_communication_id, intent position) | Idempotent creation
+[/TABLE]

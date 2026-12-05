@@ -1,0 +1,18 @@
+# ACLI API dependencies (pinned)
+fastapi==0.118.3
+starlette==0.41.3
+uvicorn==0.37.0
+pydantic==2.12.5
+pydantic-settings==2.11.0
+SQLAlchemy==2.0.52
+asyncpg==0.32.0
+psycopg2-binary==2.9.13
+alembic==1.20.1
+python-dotenv==1.2.2
+structlog==26.1.0
+redis==8.2.0
+email-validator==2.4.0
+python-jose[cryptography]==3.5.0
+bcrypt==5.0.0
+httpx==0.28.1
+pytest==9.1.1
