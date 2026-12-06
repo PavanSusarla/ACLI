@@ -1,0 +1,144 @@
+ACLI Product Requirements Document
+Dec 3, 2026 · @vasu
+ACLI turns one unstructured business message into several connected, trackable work items, each with an owner, priority, SLA and audit trail, while keeping humans in control of important decisions. Version 1 delivers four complete workflows (new sales lead, support request, bug report, service upgrade) for a multi-tenant B2B SaaS product, built as a vertical slice before more channels and workflows are added.
+Summary
+Problem. Businesses receive customer demand across email, WhatsApp, web forms, Slack and CRM tools. A single message often holds several needs, such as a sales enquiry, a bug report and a project question. Today these are read by hand, classified inconsistently, duplicated across tools, and lost between teams.
+Product. A platform that ingests those communications, detects every intent in each one, extracts details with supporting evidence, creates linked work items, routes them by business rules, asks for human approval where policy requires it, and tracks each item to closure.
+What makes it different. It is not an email classifier, CRM or chatbot. It converts one communication into multiple workflows while keeping context, accountability and human control.
+Target customers. Software agencies, SaaS businesses, consulting firms and IT service companies, each as a separate tenant with its own configuration.
+Goals, non-goals and success metrics
+Goals for v1
+Detect every business intent in a message, not just one, and create linked work items for each.
+Route each item to the right team with a priority and SLA set by configurable rules, not by an LLM.
+Keep humans in control: sensitive actions need approval, and employees can correct AI results.
+Never lose or duplicate work: recover safely from duplicate events and service failures.
+Give each customer business a separate, configurable, isolated tenant.
+Record a complete audit trail of every decision and action.
+Non-goals for v1
+Not one autonomous agent running the whole platform.
+No AI-calculated priority, SLA or permissions.
+No AI sending emails, changing CRM records or running sensitive actions without backend authorization.
+No Kafka, Kubernetes, multiple vector databases or microservices without a proven need.
+Complaints, feature requests, change requests, billing and project enquiries as full workflows come after the first four workflows are reliable.
+No automatic training of models on customer data.
+Success metrics
+The architecture names these measures. Targets are not defined yet and must be set with the first pilot tenant's baseline.
+Users and roles
+All employee roles share the unified inbox, can reply through supported channels, add internal notes and correct AI results with a reason. What each person can see and do is limited by role-based permissions and tenant isolation.
+v1 scope: functional requirements
+Priorities use MoSCoW (Must, Should, Could) and are proposals for you to confirm. v1 covers four workflows: new sales lead, support request, bug report and service upgrade.
+Non-functional requirements
+Numeric targets (latency, availability, recovery) are not in the architecture and must be agreed before launch; the table marks them as open.
+Release plan
+Build one complete vertical slice first: website enquiry to ingestion, AI qualification, work-item creation, assignment, dashboard, employee action and closure. Then widen. The architecture lists these milestones; dates are not set yet.
+The flagship version is complete when the architecture's 20-point acceptance checklist passes, from multi-channel ingestion through tenant isolation, audit trails and safe recovery from failures.
+Risks, assumptions and open questions
+Risks
+Assumptions
+The platform is sold to several businesses, so multi-tenancy and per-tenant configuration are v1 requirements.
+The architecture's technology baseline stands: FastAPI, Next.js, LangGraph, Temporal, PostgreSQL with pgvector, AWS SQS and ECS Fargate.
+Recommended changes from the architecture review (for example, the worker starting Temporal, which then runs the AI graph) are proposals until agreed.
+Open questions
+☐ Who is the first pilot tenant, and what are their baseline metrics?
+☐ What are the numeric targets for latency, availability and recovery?
+☐ Which CRM must v1 integrate with?
+☐ Which LLM providers and models are allowed, and under what data agreements?
+☐ What is the target date for the first pilot release?
+[TABLE]
+Metric | Why it matters | v1 target
+Message processing success | System reliability | To be set
+Multi-intent detection accuracy | Core product capability | To be set
+Lead qualification accuracy | Sales effectiveness | To be set
+Correct routing rate | Operational effectiveness | To be set
+Average response time | Customer experience | To be set
+SLA compliance | Service reliability | To be set
+Human override rate | AI decision quality | To be set
+Duplicate work-item rate | Data quality | To be set
+Cost per communication | Business economics | To be set
+Lead conversion rate | Commercial value | To be set
+[/TABLE]
+[TABLE]
+User | Main needs | Key capabilities
+Customer (external) | Get an answer, and know the issue is handled | Sends messages; receives replies and updates; gives feedback or reports an unresolved issue
+Sales / account manager | Qualified leads and upgrade opportunities | Reviews leads and scores, follows up, requests proposal approval
+Support / customer success | Tickets and complaints resolved within SLA | Works tickets, checks past incidents, escalates, closes or reopens
+Engineering and project teams | Clear bug and project context | Investigates bugs, gives status updates, assesses change requests
+Manager / approver | Control over sensitive actions and SLA risk | Approves or rejects actions, receives escalations, monitors the dashboard
+Tenant admin | A platform that matches the business | Configures categories, intents, teams, routing, priority, SLA, approvals, channels, AI settings and retention
+Finance and general operations | Billing and general requests reach them | Use the common workspace
+[/TABLE]
+[TABLE]
+ID | Requirement | Priority
+ING-1 | Ingest messages from website forms and Gmail | Must
+ING-2 | Preserve the original communication and attachments unchanged | Must
+ING-3 | Authenticate each source and verify tenant and payload before accepting | Must
+ING-4 | Acknowledge a sender only after the message is safely stored; no LLM call in the webhook | Must
+ING-5 | Ingest WhatsApp, Outlook, Slack and API channels | Should
+NRM-1 | Normalize every channel into one common schema | Must
+NRM-2 | Match messages to conversations and identify the customer across channels | Must
+NRM-3 | Ignore duplicate provider events | Must
+PRE-1 | Extract text from HTML, PDF, DOCX and XLSX; scan attachments for malware | Must
+PRE-2 | OCR images and transcribe audio | Could
+AI-1 | Detect multiple intents per message, each with evidence and confidence | Must
+AI-2 | Extract structured details with supporting evidence | Must
+AI-3 | Retrieve tenant-scoped customer, project and ticket context | Must
+AI-4 | Send low-confidence results to human review | Must
+AI-5 | Treat message and retrieved content as data, never as instructions | Must
+WI-1 | Create linked work items for each business intent in one message | Must
+WI-2 | Check for an existing open item and append follow-ups instead of duplicating | Must
+WI-3 | Score leads with configurable rules; unknown values are not negative evidence | Must
+RT-1 | Set priority, SLA and team by configurable rules | Must
+RT-2 | Assign an employee using team, workload, availability and account ownership | Should
+APR-1 | Require human approval for proposals, discounts, scope changes and closing critical complaints | Must
+APR-2 | Tie each approval to one action version; reject, expire and revise cleanly | Must
+APR-3 | Let employees correct AI results and record the reason | Must
+EXE-1 | Run follow-ups, reminders and escalations reliably, with safe retries | Must
+EXE-2 | Sync with the tenant's CRM and notify through dashboard, email and Slack | Should
+DSH-1 | Unified inbox with search, filters, linked items, replies and internal notes | Must
+DSH-2 | Dashboard with leads, tickets, SLA breaches, pending approvals and response times | Must
+DSH-3 | Approval centre showing message, evidence, suggested action and impact | Must
+ADM-1 | Tenant admin configuration of categories, intents, teams, SLA, approvals, channels, AI settings and retention | Must
+LIF-1 | Track each item through its status lifecycle to closure, with reopening and customer feedback | Must
+AUD-1 | Record a complete audit trail for every processed communication | Must
+EVL-1 | Measure AI accuracy and operational performance against labelled data | Must
+FUT-1 | Full workflows for complaints, feature requests, change requests, billing and project enquiries | Could (after v1)
+[/TABLE]
+[TABLE]
+Area | Requirement | Target
+Tenant isolation | Separate tenant data with RBAC and PostgreSQL row-level security; tenant-filtered vector retrieval | Zero cross-tenant access
+Security | OAuth 2.0 / OIDC sign-in; secrets in AWS Secrets Manager; least-privilege IAM; malware scanning of files | Pass security review
+Reliability | Transactional outbox, idempotent consumers, retries and dead-letter queues; safe recovery from duplicates and failures | No lost or duplicated work item
+Performance | Webhook acknowledges after storing, with AI work done asynchronously | Latency targets to be set
+Availability | Service availability and recovery objectives for the production environment | To be set
+Auditability | Record decisions, model and prompt versions, approvals and integration actions | 100% of processed messages
+Observability | AI traces and cost in Langfuse; infrastructure telemetry through OpenTelemetry | Alerts and dashboards defined
+AI quality | Labelled datasets, regression tests on prompt and model changes | Thresholds to be set
+Configurability | Categories, rules, SLAs and approvals set per tenant without code changes | All listed settings
+Privacy | Tenant-defined retention; authorized human action for deleting customer data; no automatic training on customer data | Policy approved
+Cost | Track AI cost per communication | Budget to be set
+[/TABLE]
+[TABLE]
+Milestone | Deliverable | Requirements covered
+M1 | Project foundation, authentication, tenant isolation | Tenant isolation, security
+M2 | Website and Gmail ingestion | ING-1 to ING-4
+M3 | Normalization, conversations, deduplication | NRM-1 to NRM-3
+M4 | LangGraph intent classification | AI-1 (single intent)
+M5 | Multi-intent detection and structured extraction | AI-1, AI-2, AI-5
+M6 | Lead and support intelligence | AI-3, WI-3
+M7 | Work-item management and routing | WI-1, WI-2, RT-1, RT-2, LIF-1
+M8 | Human approval centre | AI-4, APR-1 to APR-3, DSH-3
+M9 | Temporal workflow execution | EXE-1
+M10 | WhatsApp and CRM integrations | ING-5, EXE-2
+M11 | Unified dashboard and analytics | DSH-1, DSH-2, ADM-1
+M12 | Evaluation, security and production deployment | EVL-1, AUD-1, NFRs
+[/TABLE]
+[TABLE]
+Risk | Mitigation
+AI misclassifies or invents details | Evidence required for every value; confidence checks; human review of low-confidence results; labelled evaluation
+Prompt injection through messages or documents | Treat content as data; backend authorization on every action; no direct AI actions
+Duplicate or lost work from retries and crashes | Outbox, idempotency keys, dead-letter queues, reconciliation with external records
+Cross-tenant data exposure | Row-level security, tenant-filtered retrieval, security review before launch
+Provider limits and policy changes (Gmail, WhatsApp) | Provider-specific integration specs; review of scopes and messaging windows
+Scope growth beyond the first four workflows | Vertical slice first; later workflows only after v1 is reliable
+Cost of LLM calls | Track cost per communication from the start
+[/TABLE]

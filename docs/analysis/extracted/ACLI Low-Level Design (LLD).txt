@@ -1,0 +1,166 @@
+ACLI Low-Level Design
+Dec 3, 2026 · @vasu
+This LLD turns the v1.0 architecture into concrete contracts: runtime components, tables, graph and workflow definitions, and the code layout. It follows the architecture's baseline: a modular monolith with independent workers, FastAPI, Next.js, LangGraph, Temporal, PostgreSQL with pgvector, AWS SQS, Redis and S3. Items marked "proposed" are my additions and need your confirmation before coding.
+Scope and conventions
+Covered: runtime view, data model, API conventions, LangGraph state and transitions, Temporal workflows, folder structure and failure handling. The full endpoint list belongs to the API specification, and every table to the data model guide.
+Runtime view
+runtime view · API, queue, workers, Temporal, AI graph
+The API accepts a message, stores it with an outbox event, and returns. The outbox publisher sends the event to SQS; a worker starts a Temporal workflow, which runs the AI graph and then the business workflows. Only the integration service touches external business apps, after a permission check. The worker-starts-Temporal ordering is a proposal.
+Data model
+data model · core entities and relationships
+One communication can produce several work items, and one work item can reference several communications. The AI results stay in processing_runs, so the original message is never overwritten. Section "Core tables" lists the columns.
+Core tables and SQLAlchemy conventions
+The table names come from the architecture. Columns and constraints below are the ones that matter for correctness; the data model guide lists the rest. All tables also carry organization_id, created_at and updated_at.
+SQLAlchemy conventions (proposed)
+SQLAlchemy 2.x declarative models with typed columns, one module per domain area (see folder structure).
+A base class adds the UUID key, organization_id and timestamps; every query goes through a tenant-scoped session that sets the PostgreSQL tenant variable used by row-level security.
+Alembic migrations, reviewed like code; destructive changes are done in two steps.
+Enumerations are PostgreSQL enum types or lookup tables when tenants must extend them.
+Pydantic schemas are separate from ORM models; API and graph code never return ORM objects.
+API contracts
+The API specification will hold every endpoint. This section fixes the conventions and the resource groups; paths and fields are proposals.
+Conventions
+Base path and auth. /api/v1, bearer tokens from OAuth 2.0 / OIDC. The tenant comes from the token, never from a request field.
+Writes. POST requests that create work or trigger actions accept an Idempotency-Key header and return the original result on a repeat.
+Lists. Cursor pagination, filters as query parameters, and a stable sort.
+Errors. One error shape with a machine code, message and correlation ID; validation errors list the failing fields.
+Webhooks. /webhooks/{provider} verifies the provider signature, validates the payload, stores the message and outbox event in one transaction, and returns quickly. No LLM call runs in the request.
+Long work. Endpoints that start long work return an identifier to poll or an event to subscribe to.
+Resource groups
+LangGraph state and transitions
+The graph reasons and recommends; it never sends messages or changes business records. Its state travels with each communication, using the architecture's conceptual fields.
+Design rules from the architecture: a persistent checkpointer; a unique thread ID per execution; separate state per communication; explicit tenant context; typed output schemas; idempotent write nodes; bounded retries and model timeouts; minimum necessary data in prompts and traces.
+Proposed: specialists run in parallel and write to separate state keys, or use reducers for shared lists, so branches cannot overwrite each other. Retrieval runs before the specialists, so they work from evidence.
+LangGraph transitions · 9 nodes, 2 decisions
+A spam verdict ends the run with no work items. Low confidence interrupts the graph for an employee, who corrects the result; the run then resumes from its checkpoint. Invalid model output is retried a limited number of times before it reaches human review.
+Temporal workflows and activities
+Temporal owns durable business state: timers, approvals, retries, escalations and recovery after restarts. It never does free-form LLM reasoning. Workflow and activity names are proposals.
+Signals and queries
+Signals: approval decided, employee responded, customer replied, work item reassigned, cancel.
+Queries: current status, next deadline, approval state.
+Rules: activities that create external records, send messages or create CRM entries must be idempotent. Workflows contain no network or database calls, only activity calls and timers.
+Serialization (proposed): messages in one conversation are processed in order, so a reply cannot be analyzed before the message it answers.
+Folder structure
+A modular monolith: one repository, one deployable backend image with separate entry points for the API and the workers. The layout is a proposal.
+acli/
+  apps/
+    api/                  FastAPI app, routers, request schemas, auth
+    workers/              queue consumers and Temporal worker entry points
+    web/                  Next.js + TypeScript frontend
+  packages/
+    core/                 config, logging, tenancy, errors, idempotency helpers
+    db/                   SQLAlchemy models, sessions, Alembic migrations
+    ingestion/            webhook handlers, connectors, normalization
+    preprocessing/        HTML, PDF, DOCX, XLSX, OCR, audio, malware scan
+    intelligence/         LangGraph state, nodes, prompts, output schemas
+    decisions/            work-item rules, scoring, priority, SLA, routing
+    workflows/            Temporal workflows and activities
+    integrations/         Gmail, Outlook, WhatsApp, Slack, CRM adapters
+    approvals/            approval policies and services
+    audit/                audit log and event publishing
+  evals/                  labelled datasets, Promptfoo configs, regression tests
+  infra/                  Terraform, ECS task definitions
+  docs/                   architecture, ADRs, runbooks
+  tests/                  unit, integration, end-to-end
+Packages depend downward only: apps use packages; intelligence never imports integrations, so the AI graph cannot send messages or change records.
+Each package exposes a small public interface; other packages do not import its internals.
+Failure handling and open decisions
+Each failure scenario from the architecture has an owner in the design, so none is left to chance.
+Open decisions
+☐ Confirm the proposed ordering: worker starts Temporal, which runs the AI graph.
+☐ Confirm retrieval before the specialist nodes.
+☐ Choose how conversations are serialized (workflow ID per conversation, or a queue group).
+☐ Choose the LangGraph checkpointer storage (PostgreSQL is the likely fit).
+☐ Decide the identifier format (UUID version and readable numbers).
+☐ Decide where prompt text lives and how prompt versions are released.
+[TABLE]
+Convention | Rule
+Identifiers | UUID primary keys, plus readable numbers (LEAD-1001, COMM-1001, WI-001) unique per organization (proposed)
+Tenancy | Every table has organization_id, enforced by row-level security
+Time | timestamptz in UTC; display in the user's time zone
+Originals | Communications are never overwritten by AI output
+Writes | Every write path is idempotent; every external action carries an idempotency key
+AI output | Typed, validated schemas only; the LLM proposes, the backend decides
+Naming | snake_case tables and columns; plural table names; event names as noun.verb, such as work_item.created
+Versioning | Prompt, model and rule-set versions stored with every AI result and score
+[/TABLE]
+[TABLE]
+Table | Key columns | Constraints and indexes
+organizations | id, name, settings (jsonb), status | 
+users | id, email, role_id, status | Unique (organization_id, email)
+customers | id, display_name, company_name, owner_user_id | Index (organization_id, company_name)
+channel_identities | id, customer_id, channel, address, verified | Unique (organization_id, channel, address)
+conversations | id, customer_id, channel, external_thread_id, status | Unique (organization_id, channel, external_thread_id)
+communications | id, conversation_id, direction, channel, provider_message_id, received_at, raw_ref (S3), normalized (jsonb), schema_version | Unique (organization_id, channel, provider_message_id)
+attachments | id, communication_id, s3_key, mime_type, size_bytes, scan_status | Index (communication_id)
+processing_runs | id, communication_id, model, prompt_version, graph_thread_id, status, token_count, cost | Unique (communication_id, run_number)
+detected_intents | id, processing_run_id, intent, confidence, evidence (jsonb) | Index (processing_run_id)
+extracted_entities | id, processing_run_id, entity_type, value (jsonb), evidence, confidence | 
+work_items | id, work_item_number, type, status, priority, team_id, customer_id, origin_communication_id, idempotency_key | Unique (organization_id, idempotency_key); unique (organization_id, work_item_number)
+leads, support_tickets, issues, opportunities | work_item_id (PK and FK), type-specific fields | One-to-one with work_items
+assignments | id, work_item_id, team_id, user_id, assigned_by, active | One active row per work item
+sla_records | id, work_item_id, kind, due_at, paused, breached_at | Index (due_at) where not breached
+approvals | id, work_item_id, action_version, status, requested_at, expires_at, decided_by | Unique (work_item_id, action_version)
+workflow_executions | id, work_item_id, temporal_workflow_id, temporal_run_id, status | Unique (temporal_workflow_id)
+outbox_events | id, event_type, payload (jsonb), status, attempts, available_at | Partial index on pending events
+audit_logs | id, actor_type, actor_id, action, entity_type, entity_id, detail (jsonb), occurred_at | Append-only; no update or delete permission
+[/TABLE]
+[TABLE]
+Resource | Main operations | Notes
+/webhooks/{provider} | Receive events | Gmail, WhatsApp, Slack, web forms; signature verified
+/communications | List, get, reply | Reply goes through the integration service
+/conversations | List, get | With linked work items
+/work-items | List, get, update status, assign, add note, link | Shared across all types
+/leads, /tickets, /issues, /opportunities | Get, update type-specific fields | Detail of a work item
+/approvals | List, get, approve, reject | Tied to an action version
+/customers | Search, get, merge request | Merges need human action
+/dashboard | Metrics, SLA, pending approvals | Read-only aggregates
+/admin | Teams, roles, rules, SLA, approval policies, channels, AI settings | Tenant admin only
+/integrations | Connect, status, disconnect | OAuth flows for providers
+/audit | Query audit events | Read-only, role-restricted
+[/TABLE]
+[TABLE]
+Group | Fields
+Identity | tenant_id, communication_id, conversation_id, customer_id
+Original message | channel, message_text (read-only)
+Understanding | language, sentiment, urgency_signals
+Intents | detected_intents (each with intent, confidence, evidence)
+Entities | entities
+Context | customer_context, retrieved_evidence
+Specialist outputs | lead_analysis, support_analysis, technical_analysis, project_analysis
+Decision | proposed_work_items, confidence_assessment
+[/TABLE]
+[TABLE]
+Workflow | Started by | Responsibility
+ProcessCommunicationWorkflow | Queue worker, one per communication | Runs the AI graph as an activity, persists work items, then starts one lifecycle workflow per item (proposed ordering)
+WorkItemLifecycleWorkflow | ProcessCommunicationWorkflow, one per work item | Assignment, first-response and resolution SLA timers, reminders, escalation, waiting for employee action, closure and reopening
+ApprovalWorkflow | Lifecycle workflow, child | Creates the approval request, waits for a decision or expiry, applies the expiry policy, records the decision
+IntegrationActionWorkflow | Lifecycle workflow, child | Runs an approved external action with retries and reconciliation
+[/TABLE]
+[TABLE]
+Activity | Idempotency key | Retry policy
+run_intelligence_graph | communication, run number | Bounded retries with timeout; then human review
+persist_work_items | processing run, intent instance, operation | Safe to repeat; unique key on work_items
+assign_work_item | work item, assignment version | Retry
+send_notification | work item, event, recipient | Retry with backoff
+execute_integration_action | approval or action ID | Retry; reconcile on external record ID first
+send_customer_reply | communication draft ID | Channel-specific policy; record delivery failure
+record_audit_event | event ID | Retry until stored
+[/TABLE]
+[TABLE]
+Scenario | Behaviour | Owner
+Duplicate webhook | Deduplicate on organization, channel and provider message ID | Ingestion, database constraint
+Invalid payload | Reject or quarantine and record the error | Ingestion
+SQS unavailable | Outbox event stays pending and is published later | Outbox publisher
+Worker crash | Message is redelivered; consumers resume idempotently | Queue worker, Temporal
+Unknown or ambiguous customer | Provisional identity or manual review; never merge automatically | Ingestion, decisions
+LLM timeout or invalid output | Limited retries, then fallback model or human review | Intelligence graph
+Low confidence | Human review interrupt | Intelligence graph, approvals
+Duplicate work item | Link to the existing item after verification | Decisions
+CRM or provider unavailable | Retry the activity with backoff; reconcile on external ID | Temporal, integrations
+Employee does not respond | SLA reminder, then escalation to the manager | Lifecycle workflow
+Approval rejected or expired | Stop the action; apply the configured expiry policy | Approval workflow
+Customer replies to a closed item | Evaluate reopening or creating a new item | Decisions
+Prompt injection | Message content is untrusted data, never instructions | Intelligence graph
+Tenant mismatch | Deny access and log a security event | API, row-level security
+[/TABLE]
