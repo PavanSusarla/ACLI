@@ -1,0 +1,59 @@
+[project]
+name = "acli"
+version = "0.1.0"
+description = "Agentic Communication & Lead Intelligence Platform"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
+    "bcrypt==5.0.0",
+    "email-validator==2.4.0",
+    "fastapi==0.118.3",
+    "httpx==0.28.1",
+    "langgraph==1.2.25",
+    "psycopg2-binary==2.9.13",
+    "pydantic==2.12.5",
+    "pydantic-settings==2.11.0",
+    "python-dotenv==1.2.2",
+    "python-jose[cryptography]==3.5.0",
+    "redis==8.2.0",
+    "SQLAlchemy==2.0.52",
+    "starlette==0.41.3",
+    "structlog==26.1.0",
+    "temporalio==1.37.0",
+    "uvicorn==0.37.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy==1.18.2",
+    "pip-audit==2.9.0",
+    "pytest==8.4.2",
+    "ruff==0.14.4",
+]
+
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "C4"]
+ignore = ["B008", "E501"]
+
+[tool.setuptools.packages.find]
+include = ["acli*", "apps*"]
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+python_version = "3.11"
+mypy_path = "."
+ignore_missing_imports = true
+exclude = ["tests/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

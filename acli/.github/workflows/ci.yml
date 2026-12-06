@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python checks and PostgreSQL integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: acli
+          POSTGRES_PASSWORD: acli_password
+          POSTGRES_DB: acli
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U acli -d acli"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      temporal:
+        image: temporalio/auto-setup:1.23.0
+        env:
+          DB: postgres12
+          DB_PORT: 5432
+          POSTGRES_SEEDS: postgres
+          POSTGRES_USER: acli
+          POSTGRES_PWD: acli_password
+          TEMPORAL_ADDRESS: temporal:7233
+        ports:
+          - 7233:7233
+    env:
+      DATABASE_URL: postgresql+asyncpg://acli_app:acli_app_password@localhost:5432/acli
+      DATABASE_SYNC_URL: postgresql+psycopg2://acli:acli_password@localhost:5432/acli
+      ACLI_TEST_DATABASE_URL: postgresql://acli_app:acli_app_password@localhost:5432/acli
+      ACLI_TEST_REDIS_URL: redis://localhost:6379/1
+      ACLI_TEST_TEMPORAL_ADDRESS: localhost:7233
+      APP_ENV: test
+      APP_DEBUG: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.26"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install project and pinned development dependencies
+        run: uv sync --locked --extra dev
+      - name: Create restricted PostgreSQL application role
+        run: |
+          PGPASSWORD=acli_password psql -h localhost -U acli -d acli -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE acli_app LOGIN PASSWORD 'acli_app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE acli TO acli_app;
+          GRANT USAGE ON SCHEMA public TO acli_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE acli IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO acli_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE acli IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO acli_app;
+          SQL
+      - name: Apply migrations to empty database
+        run: uv run --locked python -m alembic upgrade head
+      - name: Wait for Temporal
+        run: |
+          uv run --locked python - <<'PY'
+          import asyncio
+          import time
+          from temporalio.client import Client
+
+          async def main():
+              deadline = time.monotonic() + 120
+              while time.monotonic() < deadline:
+                  try:
+                      await Client.connect(target_host="localhost:7233", namespace="default")
+                      return
+                  except Exception:
+                      await asyncio.sleep(2)
+              raise RuntimeError("Temporal did not become ready within 120 seconds")
+
+          asyncio.run(main())
+          PY
+      - name: Ruff
+        run: uv run --locked ruff check acli apps migrations tests
+      - name: Mypy
+        run: uv run --locked mypy acli apps migrations
+      - name: Pytest
+        run: uv run --locked pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Labelled Promptfoo intelligence evaluation
+        env:
+          PROMPTFOO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          PROMPTFOO_CONFIG_DIR: ${{ runner.temp }}/acli-promptfoo
+          PROMPTFOO_DISABLE_TELEMETRY: "1"
+          PROMPTFOO_DISABLE_UPDATE: "1"
+          PROMPTFOO_DISABLE_SHARING: "1"
+          PROMPTFOO_DISABLE_REMOTE_GENERATION: "true"
+          PYTHONPATH: ${{ github.workspace }}
+        run: npx --yes promptfoo@0.127.0 eval --config evals/promptfooconfig.yaml --no-cache --no-share --no-write --no-table --no-progress-bar
+      - name: Python dependency audit
+        run: uv run --locked pip-audit
+
+  frontend:
+    name: Frontend checks and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Production build
+        run: npm run build
+      - name: Dependency audit
+        run: npm audit --audit-level=high

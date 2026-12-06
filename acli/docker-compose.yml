@@ -1,0 +1,103 @@
+name: acli
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: acli-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-acli}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acli_password}
+      POSTGRES_DB: ${POSTGRES_DB:-acli}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-acli_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-acli_app_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-acli} -d ${POSTGRES_DB:-acli}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: acli-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  temporal:
+    image: temporalio/auto-setup:1.23.0
+    container_name: acli-temporal
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-acli}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:-acli_password}
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "7233:7233"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Local development app services. Optional; the API and workers can also run
+  # directly on the host against the infrastructure above.
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    container_name: acli-api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-acli_app}:${POSTGRES_APP_PASSWORD:-acli_app_password}@postgres:5432/${POSTGRES_DB:-acli}
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_HOST: temporal
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    command: python -m uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
+    working_dir: /app
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    container_name: acli-worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-acli_app}:${POSTGRES_APP_PASSWORD:-acli_app_password}@postgres:5432/${POSTGRES_DB:-acli}
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_HOST: temporal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    command: python -m apps.workers.main
+    working_dir: /app
+
+volumes:
+  postgres_data:
+  redis_data:
